@@ -1,0 +1,22 @@
+{
+	"schemaVersion": 1,
+	"id": "mirror",
+	"version": "${version}",
+	"name": "Mirror",
+	"description": "Shows a live, view-only copy of another desktop window as an overlay on the HUD.",
+	"authors": [],
+	"license": "CC0-1.0",
+	"icon": "assets/mirror/icon.png",
+	"environment": "client",
+	"entrypoints": {
+		"client": [
+			"dev.mirrormod.mirror.MirrorClient"
+		]
+	},
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": ">=26.2 <26.3",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}

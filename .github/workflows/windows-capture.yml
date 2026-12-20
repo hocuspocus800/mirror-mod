@@ -1,0 +1,56 @@
+# Runs the window-capture backend on real Windows: the unit tests, then WindowsCaptureIT (./gradlew windowsTest),
+# which lists windows, captures the self-test's test window (Direct3D and GDI drawing) and checks the pattern,
+# the paused/closed states and GDI cleanup, captures an Edge window, and runs the self-test's Minecraft-free steps
+# (environment with the Windows build and DPI, window list, capture and cleanup with the test window started from the
+# built mod jar). No Minecraft is started. The summary step prints everything, the self-test report included.
+name: Windows capture
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-capture:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Unit tests and Windows capture tests
+        run: .\gradlew.bat --no-daemon --continue test windowsTest
+
+      - name: Summary
+        if: always()
+        shell: pwsh
+        run: |
+          $summary = "build/reports/windows-capture/summary.txt"
+          if (Test-Path $summary) {
+            Get-Content $summary
+            "## Windows capture summary" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+            '```' | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+            Get-Content $summary | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+            '```' | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          } else {
+            "No summary was written (the Windows capture tests did not run)."
+          }
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-capture-reports
+          path: |
+            build/reports/windows-capture/
+            build/reports/tests/
+            build/test-results/
+          if-no-files-found: warn

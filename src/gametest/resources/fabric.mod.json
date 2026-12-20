@@ -1,0 +1,22 @@
+{
+	"schemaVersion": 1,
+	"id": "mirror-gametest",
+	"version": "${version}",
+	"name": "Mirror client game tests",
+	"description": "Client game tests for Mirror. Only loaded by runClientGameTest.",
+	"license": "CC0-1.0",
+	"environment": "client",
+	"entrypoints": {
+		"fabric-client-gametest": [
+			"dev.mirrormod.mirror.test.MirrorPipelineGameTest",
+			"dev.mirrormod.mirror.test.MirrorSettingsGameTest",
+			"dev.mirrormod.mirror.test.MirrorMoveResizeGameTest",
+			"dev.mirrormod.mirror.test.MirrorSelfTestGameTest",
+			"dev.mirrormod.mirror.test.MirrorPerfGameTest"
+		]
+	},
+	"depends": {
+		"mirror": "*",
+		"fabric-client-gametest-api-v1": "*"
+	}
+}

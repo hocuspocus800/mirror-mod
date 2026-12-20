@@ -1,0 +1,166 @@
+plugins {
+	id 'net.fabricmc.fabric-loom' version "${loom_version}"
+}
+
+base {
+	archivesName = 'mirror'
+}
+
+repositories {
+	// Loom adds the Minecraft, Fabric and library repositories itself.
+	mavenCentral()
+}
+
+loom {
+	mods {
+		"mirror" {
+			sourceSet sourceSets.main
+		}
+	}
+}
+
+fabricApi {
+	configureTests {
+		// Client game tests live in src/gametest (source set "gametest"), with their own fabric.mod.json.
+		createSourceSet = true
+		modId = "mirror-gametest"
+		// Mirror is client-only: no server game tests.
+		enableGameTests = false
+		enableClientGameTests = true
+		// Accepts the Minecraft EULA (https://aka.ms/MinecraftEULA) for the client game tests.
+		eula = true
+	}
+}
+
+dependencies {
+	// To change the versions see the gradle.properties file
+	minecraft "com.mojang:minecraft:${project.minecraft_version}"
+	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+
+	// The mods of the production-like run (prodClientGameTest): the Fabric API bundle as players install it, and the
+	// client game test API, which the bundle does not contain. Not transitive: the bundle nests its modules.
+	productionRuntimeMods "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+	productionRuntimeMods "net.fabricmc.fabric-api:fabric-client-gametest-api-v1:${project.fabric_client_gametest_api_version}"
+
+	// Plain JUnit 5 for pure-Java logic (src/test), run with ./gradlew test.
+	testImplementation platform("org.junit:junit-bom:${project.junit_version}")
+	testImplementation "org.junit.jupiter:junit-jupiter"
+	testRuntimeOnly "org.junit.platform:junit-platform-launcher"
+}
+
+// Expands ${version} in fabric.mod.json for main and for the gametest mod.
+tasks.withType(ProcessResources).configureEach {
+	def version = project.version
+	inputs.property "version", version
+
+	filesMatching("fabric.mod.json") {
+		expand "version": version
+	}
+}
+
+java {
+	toolchain {
+		languageVersion = JavaLanguageVersion.of(25)
+	}
+	withSourcesJar()
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = 25
+	it.options.encoding = "UTF-8"
+}
+
+test {
+	useJUnitPlatform {
+		// Real-Windows capture tests run only in windowsTest (the Windows CI job).
+		excludeTags 'windows'
+	}
+	// Like the game (net.minecraft.client.main.Main sets it): offscreen Java2D only. Fixed for the whole test JVM,
+	// because AWT reads it once.
+	systemProperty 'java.awt.headless', 'true'
+}
+
+configurations.named('productionRuntimeMods') {
+	transitive = false
+}
+
+// Windows-only capture tests (JUnit tag "windows"): real windows, PrintWindow, the test window process, the self-test's
+// Minecraft-free steps. Run by .github/workflows/windows-capture.yml; skipped (@EnabledOnOs) anywhere else. Gets the
+// built mod jar (system property mirror.jar) so the test window is also started from the jar, as in the game.
+tasks.register('windowsTest', Test) {
+	description = 'Runs the Windows capture integration tests (JUnit tag "windows").'
+	group = 'verification'
+	testClassesDirs = sourceSets.test.output.classesDirs
+	classpath = sourceSets.test.runtimeClasspath
+	def modJar = tasks.named('jar').flatMap { it.archiveFile }
+	inputs.file(modJar)
+	jvmArgumentProviders.add({ ["-Dmirror.jar=${modJar.get().asFile.absolutePath}".toString()] } as CommandLineArgumentProvider)
+	useJUnitPlatform {
+		includeTags 'windows'
+	}
+	// The tests open an AWT window in the test JVM itself (own-process exclusion check).
+	systemProperty 'java.awt.headless', 'false'
+	// JNA loads its native library through JNI; the game JVM runs with this flag too.
+	jvmArgs '--enable-native-access=ALL-UNNAMED'
+	systemProperty 'mirror.reportDir', layout.buildDirectory.dir('reports/windows-capture').get().asFile.absolutePath
+	outputs.upToDateWhen { false }
+	testLogging {
+		events 'passed', 'skipped', 'failed'
+		showStandardStreams = true
+		exceptionFormat = 'full'
+	}
+}
+
+// A production-like client, to show that the built jar runs unchanged outside the development environment: Loom's
+// production run task starts Fabric Loader's KnotClient on the real Minecraft jar, with the built mod jar in a mods
+// folder next to the Fabric API bundle, as on a player's PC, and runs the client game tests there
+// (-Dfabric.client.gametest).
+def prodGameTestDir = layout.buildDirectory.dir('run/prodClientGameTest')
+
+tasks.register('gametestJar', Jar) {
+	description = 'The client game tests as a mod jar, for prodClientGameTest.'
+	archiveClassifier = 'gametest'
+	from sourceSets.gametest.output
+}
+
+tasks.register('deleteProdClientGameTestRunDir', Delete) {
+	delete prodGameTestDir
+}
+
+tasks.register('prodClientGameTestMods', Sync) {
+	dependsOn 'deleteProdClientGameTestRunDir'
+	from tasks.named('jar'), tasks.named('gametestJar'), configurations.productionRuntimeMods
+	into prodGameTestDir.map { it.dir('mods') }
+}
+
+// Outside a development environment the test pattern is off by default; the game tests mirror it, so turn it on the
+// way a player would: "showTestPattern": true in config/mirror.json.
+tasks.register('prodClientGameTestConfig') {
+	dependsOn 'deleteProdClientGameTestRunDir'
+	def file = prodGameTestDir.map { it.file('config/mirror.json') }
+	outputs.file(file)
+	doLast {
+		def config = file.get().asFile
+		config.parentFile.mkdirs()
+		config.text = '{\n  "showTestPattern": true\n}\n'
+	}
+}
+
+tasks.register('prodClientGameTest', net.fabricmc.loom.task.prod.ClientProductionRunTask) {
+	description = 'Runs the client game tests in a production-like client: Knot, the mod jar in mods/.'
+	group = 'verification'
+	dependsOn 'prodClientGameTestMods', 'prodClientGameTestConfig'
+	mods.setFrom() // everything is in the mods folder instead of -Dfabric.addMods
+	runDir = prodGameTestDir
+	jvmArgs.addAll('-Dfabric.client.gametest', '--enable-native-access=ALL-UNNAMED')
+}
+
+jar {
+	def projectName = project.name
+	inputs.property "projectName", projectName
+
+	from("LICENSE") {
+		rename { "${it}_$projectName" }
+	}
+}
